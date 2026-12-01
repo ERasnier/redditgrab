@@ -4,6 +4,16 @@ export const folderDestination = storage.defineItem("local:folderDestination", {
   fallback: "Reddit Downloads/{subreddit}",
 });
 
+/**
+ * A folder anywhere on the computer (e.g. D:\\Reddit) to keep downloads in,
+ * instead of the Downloads folder. Empty means the Downloads folder. Firefox
+ * still saves each file into Downloads first; the save-location helper then
+ * moves it here. See utils/save-location.ts.
+ */
+export const saveRoot = storage.defineItem("local:saveRoot", {
+  fallback: "",
+});
+
 export const filenamePattern = storage.defineItem("local:filenamePattern", {
   fallback: "{subreddit}_{timestamp}_{filename}",
 });

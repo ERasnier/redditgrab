@@ -320,7 +320,7 @@ export async function downloadGalleryImages(options: DownloadImageOptions) {
         `${finalFolderDestination}/${finalFilename}`,
       );
 
-      await downloadAndRelease(objectUrl, outputPath);
+      await downloadAndRelease(objectUrl, outputPath, { relocate: true });
   };
 
   // Galleries used to fetch, composite and blob-URL every image at once. A
@@ -446,7 +446,7 @@ export async function downloadVideo(options: DownloadVideoOptions) {
       }
     }
 
-    await downloadAndRelease(downloadUrl, outputPath);
+    await downloadAndRelease(downloadUrl, outputPath, { relocate: true });
   } catch (err) {
     // Rethrow so the failure propagates: swallowing it made Firefox report a
     // silent success and the failed post was never retried/skipped.

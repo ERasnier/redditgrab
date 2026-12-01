@@ -1,5 +1,6 @@
 import { logger } from "./logger";
-import { clearFinishedDownloads, verifyDownloads } from "./storage";
+import { clearFinishedDownloads, saveRoot, verifyDownloads } from "./storage";
+import { moveIntoSaveRoot } from "./save-location";
 import {
   noteDownloadEnded,
   noteDownloadStarted,
@@ -152,13 +153,20 @@ export type DownloadOptions = {
    * means replacing it.
    */
   conflictAction?: "uniquify" | "overwrite" | "prompt";
+  /**
+   * A downloaded post's file (media or archive): moved into the save folder
+   * when one is set. Logs, presets and history files stay in Downloads,
+   * where the extension reads them back.
+   */
+  relocate?: boolean;
 };
 
 export async function downloadAndWait(
   url: string,
   filename?: string,
-  { conflictAction }: DownloadOptions = {},
+  { conflictAction, relocate }: DownloadOptions = {},
 ) {
+  const root = relocate ? (await saveRoot.getValue()).trim() : "";
   const downloadId = await browser.downloads.download({
     url,
     filename,
@@ -169,7 +177,9 @@ export async function downloadAndWait(
   if (downloadId === undefined) {
     throw new Error("browser did not return a download id");
   }
-  if (!(await verifyDownloads.getValue())) {
+  // A file can only be moved once Firefox has finished writing it, so with a
+  // save folder every download is waited on, whatever "verify" says.
+  if (!root && !(await verifyDownloads.getValue())) {
     // Not waited on, so only the intended path is known.
     if (filename) announceSaved(filename);
     return;
@@ -189,6 +199,19 @@ export async function downloadAndWait(
     );
   }
   logger.log(`Download ${downloadId} complete: ${result.filename ?? filename}`);
+  if (root) {
+    if (!result.filename || !filename) {
+      throw new Error("MOVE_FAILED: Firefox didn't say where it saved the file, so it can't be moved to the save folder");
+    }
+    const finalPath = await moveIntoSaveRoot(result.filename, filename, root);
+    logger.log(`Moved to ${finalPath}`);
+    announceSaved(finalPath);
+    // The list entry points at a file that has moved; always take it off.
+    try {
+      await browser.downloads.erase({ id: downloadId });
+    } catch {}
+    return;
+  }
   announceSaved(result.filename ?? filename ?? "");
   await forgetFinishedDownload(downloadId);
 }

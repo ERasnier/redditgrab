@@ -25,6 +25,7 @@ const VERSION = 1;
  */
 const FIELDS = {
   folderDestination: { item: stored.folderDestination, ok: isString },
+  saveRoot: { item: stored.saveRoot, ok: isString },
   filenamePattern: { item: stored.filenamePattern, ok: isString },
   useGalleryFolders: { item: stored.useGalleryFolders, ok: isBoolean },
   addTitleToImages: { item: stored.addTitleToImages, ok: isBoolean },

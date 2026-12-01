@@ -23,7 +23,7 @@ export default defineConfig({
       "Download images and videos from Reddit posts (including Redgifs)",
     // version is auto-read from package.json by WXT
     // "offscreen" is gone with the Chrome path it existed for.
-    permissions: ["downloads", "activeTab", "storage", "tabs"],
+    permissions: ["downloads", "activeTab", "storage", "tabs", "nativeMessaging"],
     host_permissions: [
       "*://*.reddit.com/*",
       "*://*.redd.it/*",

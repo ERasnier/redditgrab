@@ -1,0 +1,7 @@
+{
+  "name": "redditgrab_mover",
+  "description": "RedditGrab: moves finished downloads into the chosen save folder",
+  "path": "redditgrab_mover.bat",
+  "type": "stdio",
+  "allowed_extensions": ["{d6ae963b-906b-4ebe-9d91-ef1cb6f770c9}"]
+}

@@ -197,5 +197,5 @@ export const downloadPostArchive = async (options: SavePostArchiveOptions) => {
 
   const url = createTextFileUrl(html, "text/html;charset=utf-8");
   logger.log("Saving post archive:", outputPath);
-  await downloadAndRelease(url, outputPath);
+  await downloadAndRelease(url, outputPath, { relocate: true });
 };

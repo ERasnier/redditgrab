@@ -100,6 +100,9 @@ import {
 import { processFolderDestination } from "@/utils/post-utils";
 import type { ScanPageMediaMessage } from "@/types/shim";
 import { JobPanel } from "@/components/job-panel";
+import { SaveLocationField } from "@/components/save-location-field";
+import { checkSaveRoot } from "@/utils/save-location";
+import { saveRoot as saveRootStorage } from "@/utils/storage";
 import { countJob, getJobMeta, nextPending, setStatuses } from "@/utils/job-store";
 import { fetchPostsMedia, INFO_BATCH_SIZE } from "@/utils/reddit-post-api";
 import { getHistoryPostIds } from "@/utils/download-history";
@@ -708,6 +711,28 @@ function SidebarApp() {
         checkForSlowStep();
       }, 30_000);
 
+      // With a save folder set, make sure the helper is installed and the
+      // folder can be written before downloading anything; otherwise every
+      // file would fail one by one.
+      const saveFolder = (await saveRootStorage.getValue()).trim();
+      if (saveFolder) {
+        setStep(`checking the save folder ${saveFolder}`);
+        try {
+          const check = await checkSaveRoot(saveFolder);
+          void logRunNote(
+            `Saving to ${check.root} (${(check.free / 1024 ** 3).toFixed(1)} GB free); files pass through Downloads first.`,
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          shouldContinueProcessingRef.current = false;
+          await endRun(
+            "Processing stopped: the save folder can't be used.",
+            `Stopped before starting: the save folder ${saveFolder} can't be used — ${message}`,
+          );
+          return;
+        }
+      }
+
       // Read once per run; the checkbox is hidden while a run is going.
       const freeMemory = await freeMemoryDuringRunsStorage.getValue();
       /** Whether the page is being walked upwards right now. */
@@ -722,7 +747,7 @@ function SidebarApp() {
       const WRITE_FAILURE_LIMIT = 10;
       let writeFailureStreak = 0;
       const WRITE_FAILURE =
-        /FILE_FAILED|FILE_NO_SPACE|FILE_TOO_LARGE|FILE_ACCESS_DENIED|QuotaExceeded|quota/i;
+        /FILE_FAILED|FILE_NO_SPACE|FILE_TOO_LARGE|FILE_ACCESS_DENIED|MOVE_NO_SPACE|MOVE_ACCESS_DENIED|MOVE_BAD_PATH|isn't running|QuotaExceeded|quota/i;
       const noteWriteOutcome = (message: string | null) => {
         if (message === null || !WRITE_FAILURE.test(message)) {
           writeFailureStreak = 0;
@@ -732,7 +757,7 @@ function SidebarApp() {
         if (writeFailureStreak >= WRITE_FAILURE_LIMIT && alive()) {
           stopReasonRef.current =
             `Stopped: Firefox couldn't save ${writeFailureStreak} files in a row (${message.match(WRITE_FAILURE)?.[0]}). ` +
-            "The drive may be full, or the download folder unwritable. Free some space or check the folder, then resume the page list.";
+            "The drive may be full, the download or save folder unwritable, or the save-location helper not installed. Free some space or check the folder, then resume the page list.";
           logger.error(stopReasonRef.current);
           void logRunNote(stopReasonRef.current);
           shouldContinueProcessingRef.current = false;
@@ -1674,6 +1699,8 @@ function SidebarApp() {
 
       <Form {...form}>
         <div className="space-y-4 mb-6">
+          <SaveLocationField disabled={scrapingStatus.isScraping} />
+
           <FormField
             control={form.control}
             name="folderDestination"
