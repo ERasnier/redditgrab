@@ -200,6 +200,15 @@ export async function downloadAndWait(
   }
   logger.log(`Download ${downloadId} complete: ${result.filename ?? filename}`);
   if (root) {
+    // The "complete" event only carries the filename when the filename also
+    // changed in that same event, which it almost never does, so ask Firefox
+    // for the finished item to learn where the file really is.
+    if (!result.filename) {
+      try {
+        const [item] = await browser.downloads.search({ id: downloadId });
+        if (item?.filename) result.filename = item.filename;
+      } catch {}
+    }
     if (!result.filename || !filename) {
       throw new Error("MOVE_FAILED: Firefox didn't say where it saved the file, so it can't be moved to the save folder");
     }
