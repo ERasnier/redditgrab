@@ -101,6 +101,18 @@ import { processFolderDestination } from "@/utils/post-utils";
 import type { ScanPageMediaMessage } from "@/types/shim";
 import { JobPanel } from "@/components/job-panel";
 import { SaveLocationField } from "@/components/save-location-field";
+import { SubredditTimesPanel } from "@/components/subreddit-times-panel";
+import {
+  describeTiming,
+  getRunTiming,
+  noteSubredditPage,
+  noteSubredditPost,
+  resetRunTimings,
+  runTimingSummary,
+  saveSubredditTimings,
+  subredditFromUrl,
+  type SubredditTime,
+} from "@/utils/subreddit-timing";
 import { checkSaveRoot } from "@/utils/save-location";
 import { saveRoot as saveRootStorage } from "@/utils/storage";
 import { countJob, getJobMeta, nextPending, setStatuses } from "@/utils/job-store";
@@ -694,6 +706,7 @@ function SidebarApp() {
         }
         setUnfinishedRun(null);
       }
+      resetRunTimings();
       const jobMeta = mode === "job" ? await getJobMeta() : null;
       await startRunLog(
         jobMeta
@@ -797,6 +810,7 @@ function SidebarApp() {
           // Process downloads similar to download-button.tsx
           for (let i = 0; i < items.length; i++) {
             const mediaItem = items[i];
+            const itemStartedAt = Date.now();
 
             if (!alive()) {
               logger.log("Processing stopped by user");
@@ -885,6 +899,7 @@ function SidebarApp() {
                 noteWriteOutcome(null);
 
                 succeeded.add(mediaItem.mediaPostId);
+                noteSubredditPost(mediaItem.subredditName, Date.now() - itemStartedAt, true);
                 if (onPage && form.getValues("markDownloadedAsVisited")) {
                   try {
                     await sendToTab(
@@ -907,6 +922,7 @@ function SidebarApp() {
                 );
                 failedPostIdsRef.current.add(mediaItem.mediaPostId);
                 failed.set(mediaItem.mediaPostId, message);
+                noteSubredditPost(mediaItem.subredditName, Date.now() - itemStartedAt, false);
                 if (onPage) releaseFinishedPost(mediaItem.mediaPostId);
                 recordFailure(mediaItem.mediaPostId, reason);
                 noteWriteOutcome(message);
@@ -953,6 +969,7 @@ function SidebarApp() {
               );
               failedPostIdsRef.current.add(mediaItem.mediaPostId);
               failed.set(mediaItem.mediaPostId, message);
+                noteSubredditPost(mediaItem.subredditName, Date.now() - itemStartedAt, false);
               if (onPage) releaseFinishedPost(mediaItem.mediaPostId);
               recordFailure(mediaItem.mediaPostId, "download-threw");
               noteWriteOutcome(message);
@@ -1211,6 +1228,37 @@ function SidebarApp() {
         stopReasonRef.current ??
         "The run was told to stop, but nothing recorded why.";
 
+      /**
+       * Time one subreddit's page: from opening it to finishing (or leaving)
+       * it. Logs how long it took with what it downloaded, and adds it to the
+       * all-time totals.
+       */
+      const timePage = async <T,>(url: string, label: string, work: () => Promise<T>) => {
+        const key = subredditFromUrl(url) ?? label;
+        const before = getRunTiming(key);
+        const startedAt = Date.now();
+        try {
+          return await work();
+        } finally {
+          const elapsed = Date.now() - startedAt;
+          noteSubredditPage(key, elapsed);
+          const after = getRunTiming(key);
+          const page: SubredditTime = {
+            pageMs: elapsed,
+            downloadMs: after.downloadMs - before.downloadMs,
+            downloaded: after.downloaded - before.downloaded,
+            failed: after.failed - before.failed,
+            pages: 1,
+          };
+          const line = `Timing — ${describeTiming(key, page)}`;
+          logger.always(line);
+          void logRunNote(line);
+          void saveSubredditTimings().catch((error) =>
+            logger.warn("Could not save subreddit timings", error),
+          );
+        }
+      };
+
       // --- Large job: posts from an imported list, looked up 100 at a time. ---
       if (mode === "job") {
         if (!jobMeta) throw new Error("No large job has been imported");
@@ -1347,7 +1395,9 @@ function SidebarApp() {
             "Watching this page: the run keeps going after the listing runs out, picking up new posts until you stop it.",
           );
         }
-        const outcome = await runCurrentPage(massDownloadScrollUp, keepWatching);
+        const outcome = await timePage(tab.url ?? "", "this page", () =>
+          runCurrentPage(massDownloadScrollUp, keepWatching),
+        );
         if (outcome === "stopped") {
           await finish("Processing stopped.", stoppedReason());
         } else {
@@ -1436,34 +1486,38 @@ function SidebarApp() {
           `[${index + 1}/${queue.length}] ${entry.label} — ${entry.url}`,
         );
 
-        try {
-          setStep(`opening ${entry.url}`);
-          await navigateTab(tab.id, entry.url);
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : String(error);
-          logger.error(`Could not open ${entry.url}: ${message}`);
-          void logRunNote(`Could not open ${entry.url}: ${message}`);
+        const outcome = await timePage(entry.url, entry.label, async () => {
+          try {
+            setStep(`opening ${entry.url}`);
+            await navigateTab(tab.id!, entry.url);
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            logger.error(`Could not open ${entry.url}: ${message}`);
+            void logRunNote(`Could not open ${entry.url}: ${message}`);
+            return "failed" as const;
+          }
+
+          if (!alive()) return "not-started" as const;
+
+          try {
+            return await runCurrentPage(false);
+          } catch (error) {
+            // One page going wrong shouldn't end the whole list; it's marked
+            // failed (so resuming retries it) and the run moves on.
+            const message = error instanceof Error ? error.message : String(error);
+            logger.error(`Gave up on ${entry.label}: ${message}`);
+            void logRunNote(`Gave up on ${entry.url}: ${message}`);
+            return "failed" as const;
+          }
+        });
+        if (outcome === "failed") {
           await setStatus(index, "failed");
           continue;
         }
-
-        if (!alive()) {
+        if (outcome === "not-started") {
           await setStatus(index, "pending");
           break;
-        }
-
-        let outcome: Awaited<ReturnType<typeof runCurrentPage>>;
-        try {
-          outcome = await runCurrentPage(false);
-        } catch (error) {
-          // One page going wrong shouldn't end the whole list; it's marked
-          // failed (so resuming retries it) and the run moves on.
-          const message = error instanceof Error ? error.message : String(error);
-          logger.error(`Gave up on ${entry.label}: ${message}`);
-          void logRunNote(`Gave up on ${entry.url}: ${message}`);
-          await setStatus(index, "failed");
-          continue;
         }
         await setStatus(index, outcome === "stopped" ? "pending" : "done");
 
@@ -1537,6 +1591,17 @@ function SidebarApp() {
     setQueueProgress(null);
     stopScraping();
     logger.always(`${note} Stop reason: ${reason}`);
+    const timings = runTimingSummary();
+    if (timings.length > 0) {
+      const summary = `Time per subreddit this run (slowest first):\n  ${timings.join("\n  ")}`;
+      logger.always(summary);
+      await logRunNote(summary);
+    }
+    try {
+      await saveSubredditTimings();
+    } catch (error) {
+      logger.warn("Could not save subreddit timings", error);
+    }
     logRunSummary();
     // Closes the log out and makes sure the final state reaches disk, rather
     // than relying on anyone pressing the report button.
@@ -2183,6 +2248,7 @@ function SidebarApp() {
           jobRunning={jobRunning}
           onStart={() => handleMassScrape(undefined, "job")}
         />
+        <SubredditTimesPanel running={scrapingStatus.isScraping} />
         <MemoryPanel />
       </div>
 
