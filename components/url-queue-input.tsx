@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Icon } from "@iconify/react";
 import { parseUrlQueue } from "@/utils/url-queue";
 
@@ -48,6 +48,23 @@ export function UrlQueueInput({
 
   const hasInput = value.trim().length > 0;
 
+  // Keep the page being worked on in view inside the scrolling list, without
+  // scrolling the sidebar itself (which scrollIntoView would do).
+  const listRef = useRef<HTMLUListElement>(null);
+  const activeIndex = statuses.indexOf("active");
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || activeIndex < 0) return;
+    const item = list.children[activeIndex] as HTMLElement | undefined;
+    if (!item) return;
+    const top = item.offsetTop - list.offsetTop;
+    if (top < list.scrollTop || top + item.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = Math.max(0, top - list.clientHeight / 2);
+    }
+  }, [activeIndex]);
+  const doneCount = statuses.filter((status) => status === "done").length;
+  const failedCount = statuses.filter((status) => status === "failed").length;
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -59,7 +76,10 @@ export function UrlQueueInput({
         </label>
         {entries.length > 0 && (
           <span className="text-xs text-gray-500 dark:text-gray-400">
+            {statuses.length > 0 ? `${doneCount} of ` : ""}
             {entries.length} page{entries.length === 1 ? "" : "s"}
+            {statuses.length > 0 ? " done" : ""}
+            {failedCount > 0 ? `, ${failedCount} failed` : ""}
           </span>
         )}
       </div>
@@ -82,7 +102,10 @@ export function UrlQueueInput({
 
       {/* What each line resolved to, with live status during a run. */}
       {entries.length > 0 && (
-        <ul className="space-y-1">
+        <ul
+          ref={listRef}
+          className="relative max-h-40 space-y-1 overflow-y-auto rounded border border-gray-200 dark:border-gray-700 p-1.5"
+        >
           {entries.map((entry, index) => {
             const status = statuses[index] ?? "pending";
             return (
@@ -95,11 +118,11 @@ export function UrlQueueInput({
                   className={`mt-0.5 size-3 shrink-0 ${STATUS_CLASS[status]}`}
                 />
                 <span
-                  className={
+                  className={`min-w-0 truncate ${
                     status === "active"
                       ? "font-medium text-blue-700 dark:text-blue-300"
-                      : undefined
-                  }
+                      : ""
+                  }`}
                   title={entry.url}
                 >
                   {entry.label}
