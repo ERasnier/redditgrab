@@ -639,7 +639,10 @@ function SidebarApp() {
 
   const handleMassScrape = async (
     resume?: SavedQueueRun,
-    mode: "pages" | "job" = "pages",
+    /** pages: the page list if there is one, else the current page.
+     * current: only the page the tab is on, ignoring the page list.
+     * job: the imported large job. */
+    mode: "pages" | "current" | "job" = "pages",
   ) => {
     const myRun = ++runGenerationRef.current;
     /** True while this run should keep going: not stopped, not superseded. */
@@ -659,7 +662,7 @@ function SidebarApp() {
       // Entries are resolved up front so a typo surfaces before anything is
       // downloaded rather than halfway through a long run.
       const parsed =
-        mode === "job"
+        mode === "job" || mode === "current"
           ? { entries: [], errors: [] }
           : resume
             ? { entries: resume.entries, errors: [] }
@@ -2262,9 +2265,27 @@ function SidebarApp() {
             disabled={!isRedditPage && !urlQueueInput.trim()}
           >
             <Icon icon="lucide:download" className="w-4 h-4" />
-            Start Mass Download
+            {urlQueueInput.trim()
+              ? "Start Page List"
+              : `Download ${subredditFromUrl(currentUrl) ?? "this page"}`}
           </Button>
-        ) : (
+        ) : null}
+        {/* Download just the subreddit (or page) the tab is on, even when
+            the page list has entries. With an empty list, Start does this. */}
+        {!scrapingStatus.isScraping && isRedditPage && urlQueueInput.trim() && (
+          <Button
+            onClick={() => handleMassScrape(undefined, "current")}
+            variant="outline"
+            className="w-full"
+            title={currentUrl}
+          >
+            <Icon icon="lucide:scan-line" className="w-4 h-4" />
+            <span className="truncate">
+              Download only {subredditFromUrl(currentUrl) ?? "this page"}
+            </span>
+          </Button>
+        )}
+        {scrapingStatus.isScraping && (
           <Button
             onClick={handleStopScraping}
             variant="destructive"
@@ -2278,7 +2299,9 @@ function SidebarApp() {
           {scrapingStatus.isScraping
             ? "Auto-scrolling and downloading media posts..."
             : queueStatuses.length > 0 || urlQueueInput.trim()
-              ? "This will visit each page in the list and download it"
+              ? isRedditPage
+                ? "Start visits each page in the list; Download only works on the page that's open, leaving the list alone"
+                : "This will visit each page in the list and download it"
               : isRedditPage
                 ? "This will scroll and download all media on the page"
                 : "Open a Reddit page, or add pages to the list above, to start"}
